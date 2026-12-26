@@ -149,6 +149,8 @@ export WPE_TSP_CA_CERTIFICATES="$progdir/share/ca-certificates.crt"
 # Keep the device awake while browsing. (CPU speed is left to TrimUI's FN switch:
 # standard 1.0-2.0 GHz or performance at 2.0 GHz.)
 echo wpe-browser > /sys/power/wake_lock 2>/dev/null
+# Asked to end together with the browser: wait for it and release the wake lock below.
+trap : TERM INT HUP
 
 : > "$progdir/wpe-tsp.log"
 # Exit code 75: the Settings page restarts the browser to apply settings read at start. It reopens
