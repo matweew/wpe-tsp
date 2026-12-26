@@ -144,6 +144,7 @@ fi
 # Smart Pro S: its GPU driver and kernel differ, see compat/a523.c.
 preload=
 [ -e /dev/ion ] || preload="$progdir/lib/liba523.so"
+export WPE_TSP_CA_CERTIFICATES="$progdir/share/ca-certificates.crt"
 
 # Keep the device awake while browsing. (CPU speed is left to TrimUI's FN switch:
 # standard 1.0-2.0 GHz or performance at 2.0 GHz.)

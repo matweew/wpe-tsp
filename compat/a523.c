@@ -6,6 +6,8 @@
  *   no window, so they ask for the default one and get a GBM display from here instead.
  * - Kernel 5.15 has no ION. DMA-buf heaps give the same kind of memory, so an ION allocation (the
  *   current uAPI, which patch 0008 falls back to) becomes one from the system heap.
+ * - The firmware has no list of trusted certificates, so every https page failed. Where the system
+ *   has none, GnuTLS gets the browser's own list (WPE_TSP_CA_CERTIFICATES). Checks stay on.
  *
  * Build: aarch64-linux-gnu-gcc-12 -O2 -Wall -Wextra -shared -fPIC -o liba523.so a523.c -ldl
  */
@@ -17,6 +19,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -127,4 +130,24 @@ int ioctl(int fd, unsigned long request, ...)
     if (!result)
         ion->fd = wanted.fd;
     return result;
+}
+
+/* glib-networking's request for the system's certificates: returns how many were added */
+int gnutls_x509_trust_list_add_system_trust(void *list, unsigned flags, unsigned verify_flags)
+{
+    /* GnuTLS comes with a GIO module, so it isn't in the global scope that RTLD_NEXT searches */
+    void *gnutls = dlopen("libgnutls.so.30", RTLD_NOW);
+    if (!gnutls)
+        return -1;
+    int (*system_trust)(void *, unsigned, unsigned) =
+        (int (*)(void *, unsigned, unsigned))dlsym(gnutls, "gnutls_x509_trust_list_add_system_trust");
+    int (*trust_file)(void *, const char *, const char *, int, unsigned, unsigned) =
+        (int (*)(void *, const char *, const char *, int, unsigned, unsigned))dlsym(gnutls, "gnutls_x509_trust_list_add_trust_file");
+    int count = system_trust ? system_trust(list, flags, verify_flags) : -1;
+    const char *own = getenv("WPE_TSP_CA_CERTIFICATES");
+    if (count <= 0 && own && trust_file)
+        count = trust_file(list, own, NULL, 1 /* GNUTLS_X509_FMT_PEM */, flags, verify_flags);
+    if (count <= 0)
+        fprintf(stderr, "[a523] no trusted certificates (%d)\n", count);
+    return count;
 }
