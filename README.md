@@ -65,6 +65,9 @@ right away, ads are blocked from then on. Your
 settings live in `Apps/WPE/settings.conf`. Browsing data (cookies,
 cache, history) is kept on the device's internal storage in `/mnt/UDISK/wpe-browser`.
 
+**Without an SD card:** run `scripts/relocate.py WPE` on the unpacked folder on a PC, set `DOWNLOAD_DIR` to
+a folder in `/mnt/UDISK`, and copy the browser to `/mnt/UDISK/Apps/WPE`.
+
 To **update**, unpack a newer release over the old folder: your `settings.conf` keeps its values (a
 release only contains `settings.default.conf`; settings that are new in an update are added to your file
 with their defaults on the next start). To

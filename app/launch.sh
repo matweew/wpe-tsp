@@ -51,7 +51,9 @@ load_settings() {
     # H.264 on the Allwinner Cedar hardware decoder (FFmpeg's h264_cedar, which falls back to
     # software by itself when the hardware can't be used): ranked above the software avdec_h264.
     # HW_VIDEO_DECODE=0 hides it.
-    if [ "${WPE_TSP_HW_VIDEO_DECODE:-1}" = 0 ]; then
+    # The bundled libcedarc allocates from ION, which the Smart Pro S (A523, kernel 5.15) doesn't
+    # have: its decoder is hidden there too, and H.264 is decoded in software.
+    if [ "${WPE_TSP_HW_VIDEO_DECODE:-1}" = 0 ] || [ ! -e /dev/ion ]; then
         cedar_rank=avdec_h264_cedar:NONE
     else
         cedar_rank=avdec_h264_cedar:257 # PRIMARY (256) + 1
@@ -67,7 +69,7 @@ if [ -z "${WPE_TSP_DEVICE:-}" ]; then
     case "$(strings /usr/trimui/bin/MainUI 2>/dev/null | grep -m 1 '^Trimui')" in
         "Trimui Brick Pro") export WPE_TSP_DEVICE=brickpro ;;
         "Trimui Brick") export WPE_TSP_DEVICE=brick ;;
-        "Trimui Smart Pro") export WPE_TSP_DEVICE=smartpro ;;
+        "Trimui Smart Pro"|"Trimui Smart Pro S") export WPE_TSP_DEVICE=smartpro ;;
     esac
 fi
 
