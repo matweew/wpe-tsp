@@ -149,6 +149,10 @@ not shared with other apps and empty after a restart.
 The mouse moves the pointer, clicks with all three buttons and scrolls with the wheel. Typing on a
 physical keyboard closes the on-screen one.
 
+**TV pages**: started with `WPE_TSP_CONTROLS=gamepad` in the environment, the browser has no pointer, for
+pages made for a TV remote such as `https://www.youtube.com/tv`. The d-pad and the left stick are arrow keys,
+A (or START) is Enter, B is Escape, and SELECT still opens the menu.
+
 **Portrait mode** (SELECT → Portrait mode): hold the device turned clockwise, right stick at the bottom.
 The d-pad and sticks turn with it, so up is still up for you.
 

@@ -89,6 +89,8 @@
 #define DPAD_SCROLL_MIN 6.0
 #define DPAD_SCROLL_MAX 36.0
 #define DPAD_RAMP_MS 700.0
+#define STICK_KEY_PRESS 18000     /* WPE_TSP_CONTROLS=gamepad: left stick as arrow keys */
+#define STICK_KEY_RELEASE 11000
 #define KEY_REPEAT_DELAY_MS 350 /* d-pad arrow keys */
 #define KEY_REPEAT_RATE_MS 50
 #define TICK_MS 16
@@ -119,6 +121,8 @@ typedef struct {
     guint32 hat_since;
     int scroll_held;            /* d-pad pointer: L1 -1 / R1 +1 held, since scroll_since */
     guint32 scroll_since;
+    gboolean gamepad_keys;      /* TV pages (WPE_TSP_CONTROLS=gamepad): no pointer, A/B are Enter/Escape */
+    guint stick_keyval;         /* arrow key held via the left stick in that mode, 0 if none */
     guint arrow_keyval;         /* arrow key held via d-pad, 0 if none */
     guint32 arrow_since, arrow_last;
     guint pointer_buttons;      /* WPE_MODIFIER_POINTER_BUTTON* currently held */
@@ -1889,8 +1893,13 @@ static gboolean on_context_menu(WebKitWebView *web_view, WebKitContextMenu *menu
     return TRUE;
 }
 
+static void hold_arrow(guint keyval);
+
 static void open_menu(void)
 {
+    /* The menu takes the releases from here on: let go of a held arrow key */
+    app.stick_keyval = 0;
+    hold_arrow(0);
     const char *title = webkit_web_view_get_title(app.web_view);
     const char *uri = webkit_web_view_get_uri(app.web_view);
     char *site = adblock.filter ? adblock_site(uri) : NULL;
@@ -1925,6 +1934,16 @@ static void open_menu(void)
 
 static void handle_button(int button, gboolean pressed)
 {
+    if (app.gamepad_keys) {
+        /* Press and release as they come: TV pages tell a long press of Enter from a short one */
+        if (button == BTN_A || button == BTN_START)
+            send_key_event(pressed ? WPE_EVENT_KEYBOARD_KEY_DOWN : WPE_EVENT_KEYBOARD_KEY_UP, WPE_KEY_Return);
+        else if (button == BTN_B)
+            send_key_event(pressed ? WPE_EVENT_KEYBOARD_KEY_DOWN : WPE_EVENT_KEYBOARD_KEY_UP, WPE_KEY_Escape);
+        else if (button == BTN_SELECT && pressed)
+            open_menu();
+        return;
+    }
     switch (button) {
     case BTN_10: /* Brick: its F2 key, Forward. Brick Pro: R3 (stick click), right click like Y */
         if (!strcmp(app.device, "brick")) {
@@ -1999,6 +2018,34 @@ static void handle_button(int button, gboolean pressed)
     }
 }
 
+/* The arrow key held down (0: none); input_tick repeats it. */
+static void hold_arrow(guint keyval)
+{
+    if (keyval == app.arrow_keyval)
+        return;
+    if (app.arrow_keyval)
+        send_key_event(WPE_EVENT_KEYBOARD_KEY_UP, app.arrow_keyval);
+    app.arrow_keyval = keyval;
+    if (keyval) {
+        send_key_event(WPE_EVENT_KEYBOARD_KEY_DOWN, keyval);
+        app.arrow_since = app.arrow_last = now_ms();
+    }
+}
+
+/* Left stick as arrow keys. A direction is let go of nearer to the center than it was taken, and
+ * the stronger axis wins, so a diagonal push doesn't flicker between two keys. */
+static void handle_stick_keys(void)
+{
+    int x = app.axis[AXIS_LX], y = app.axis[AXIS_LY];
+    guint keyval = 0;
+    if (MAX(ABS(x), ABS(y)) > (app.stick_keyval ? STICK_KEY_RELEASE : STICK_KEY_PRESS))
+        keyval = ABS(x) > ABS(y) ? (x > 0 ? WPE_KEY_Right : WPE_KEY_Left) : (y > 0 ? WPE_KEY_Down : WPE_KEY_Up);
+    if (keyval == app.stick_keyval)
+        return;
+    app.stick_keyval = keyval;
+    hold_arrow(keyval);
+}
+
 /* D-pad sends arrow keys, auto-repeating while held. Brick: it moves the pointer instead (input_tick). */
 static void handle_hat(Uint8 value)
 {
@@ -2011,15 +2058,7 @@ static void handle_hat(Uint8 value)
     }
     guint keyval = (value & SDL_HAT_UP) ? WPE_KEY_Up : (value & SDL_HAT_DOWN) ? WPE_KEY_Down
                  : (value & SDL_HAT_LEFT) ? WPE_KEY_Left : (value & SDL_HAT_RIGHT) ? WPE_KEY_Right : 0;
-    if (keyval == app.arrow_keyval)
-        return;
-    if (app.arrow_keyval)
-        send_key_event(WPE_EVENT_KEYBOARD_KEY_UP, app.arrow_keyval);
-    app.arrow_keyval = keyval;
-    if (keyval) {
-        send_key_event(WPE_EVENT_KEYBOARD_KEY_DOWN, keyval);
-        app.arrow_since = app.arrow_last = now_ms();
-    }
+    hold_arrow(keyval);
 }
 
 /* L2/R2 are analog axes: act once per press. */
@@ -2303,7 +2342,9 @@ static gboolean input_tick(gpointer user_data)
         case SDL_JOYAXISMOTION:
             if (ev.jaxis.axis < NUM_AXES)
                 app.axis[ev.jaxis.axis] = ev.jaxis.value;
-            if (ev.jaxis.axis == AXIS_L2)
+            if (app.gamepad_keys)
+                handle_stick_keys();
+            else if (ev.jaxis.axis == AXIS_L2)
                 handle_trigger(0, ev.jaxis.value);
             else if (ev.jaxis.axis == AXIS_R2)
                 handle_trigger(1, ev.jaxis.value);
@@ -2326,6 +2367,12 @@ static gboolean input_tick(gpointer user_data)
     if (app.arrow_keyval && now - app.arrow_since >= KEY_REPEAT_DELAY_MS && now - app.arrow_last >= KEY_REPEAT_RATE_MS) {
         app.arrow_last = now;
         send_key_event(WPE_EVENT_KEYBOARD_KEY_DOWN, app.arrow_keyval);
+    }
+
+    if (app.gamepad_keys) { /* the sticks move no pointer and scroll nothing */
+        if (app.needs_present)
+            present();
+        return G_SOURCE_CONTINUE;
     }
 
     /* Pointer: left stick (Brick: the d-pad) */
@@ -2371,6 +2418,12 @@ static gboolean input_tick(gpointer user_data)
 /* Reload after a WebProcess crash, but don't loop forever if it keeps crashing. */
 #define MAX_CRASH_RELOADS 3
 static int crash_reloads;
+
+static void on_close(WebKitWebView *web_view, gpointer user_data)
+{
+    (void)web_view; (void)user_data;
+    g_main_loop_quit(app.loop);
+}
 
 static void on_load_progress(WebKitWebView *web_view, GParamSpec *pspec, gpointer user_data)
 {
@@ -2753,7 +2806,10 @@ int main(int argc, char **argv)
      * 1024x768 panel is a Brick: d-pad pointer controls work on the Pro too (its sticks still do). */
     const char *device_env = g_getenv("WPE_TSP_DEVICE");
     app.device = device_env && *device_env ? device_env : app.phys_w == 1024 ? "brick" : "smartpro";
-    app.dpad_pointer = !strcmp(app.device, "brick");
+    /* A page made for a TV remote, such as youtube.com/tv: arrow keys, Enter and Escape only */
+    app.gamepad_keys = !g_strcmp0(g_getenv("WPE_TSP_CONTROLS"), "gamepad");
+    app.pointer_hidden = app.gamepad_keys;
+    app.dpad_pointer = !strcmp(app.device, "brick") && !app.gamepad_keys;
     const char *scale_env = g_getenv("WPE_TSP_SCALE");
     double default_scale = !strcmp(app.device, "brick") ? DEFAULT_SCALE_BRICK
                          : !strcmp(app.device, "brickpro") ? DEFAULT_SCALE_BRICK_PRO : DEFAULT_SCALE_SMART_PRO;
@@ -2869,6 +2925,8 @@ int main(int argc, char **argv)
     app.wpe_view = webkit_web_view_get_wpe_view(app.web_view);
     wpe_view_focus_in(app.wpe_view);
 
+    if (app.gamepad_keys) /* a TV page's own Exit */
+        g_signal_connect(app.web_view, "close", G_CALLBACK(on_close), NULL);
     g_signal_connect(app.web_view, "load-changed", G_CALLBACK(on_load_changed), NULL);
     g_signal_connect(app.web_view, "notify::title", G_CALLBACK(on_title_changed), NULL);
     g_signal_connect(app.web_view, "decide-policy", G_CALLBACK(on_decide_policy), NULL);
