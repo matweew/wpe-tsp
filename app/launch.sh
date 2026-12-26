@@ -141,6 +141,10 @@ if [ "${WPE_TSP_ZERO_COPY:-1}" = 1 ]; then
     export WEBKIT_DMABUF_ION=0x1
 fi
 
+# Smart Pro S: its GPU driver and kernel differ, see compat/a523.c.
+preload=
+[ -e /dev/ion ] || preload="$progdir/lib/liba523.so"
+
 # Keep the device awake while browsing. (CPU speed is left to TrimUI's FN switch:
 # standard 1.0-2.0 GHz or performance at 2.0 GHz.)
 echo wpe-browser > /sys/power/wake_lock 2>/dev/null
@@ -149,7 +153,7 @@ echo wpe-browser > /sys/power/wake_lock 2>/dev/null
 # Exit code 75: the Settings page restarts the browser to apply settings read at start. It reopens
 # the page the settings were opened from.
 while :; do
-    ./bin/wpe-tsp "$@" >> "$progdir/wpe-tsp.log" 2>&1
+    LD_PRELOAD="$preload" ./bin/wpe-tsp "$@" >> "$progdir/wpe-tsp.log" 2>&1
     [ $? = 75 ] || break
     uri=$(cat /tmp/wpe-tsp-restart-uri 2>/dev/null)
     rm -f /tmp/wpe-tsp-restart-uri
