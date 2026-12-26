@@ -10,6 +10,8 @@
  *   has none, GnuTLS gets the browser's own list (WPE_TSP_CA_CERTIFICATES). Checks stay on.
  * - The firmware's SDL shows a page's DMA-buf with red and blue swapped (the buffer and the driver
  *   are right, measured on both sides). The browser's import names the opposite order to undo it.
+ * - libcedarc: the browser bundles the A133's, and the A523 needs its own from the firmware, which is
+ *   newer. FFmpeg's h264_cedar calls it through here, where the records that differ are translated.
  *
  * Build: aarch64-linux-gnu-gcc-12 -O2 -Wall -Wextra -shared -fPIC -o liba523.so a523.c -ldl
  */
@@ -19,6 +21,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -189,4 +192,240 @@ void *SDL_GL_GetProcAddress(const char *name)
         return function;
     next_create_image = (CreateImage)function;
     return (void *)create_image;
+}
+
+/*
+ * libcedarc: h264_cedar (ffmpeg-cedar/cedardec.c) is built with the headers of an older version than
+ * the firmware's. VideoPicture and VideoStreamDataInfo are the same up to the last field it uses.
+ * VConfig and the memory functions are not.
+ */
+struct old_config {
+    int scale_down, rotation, second_output, scale_x, scale_y, second_scale_x, second_scale_y, rotate;
+    int thumbnail, format, second_format, no_b_frames, no_3d, maf, show_errors, input_size, frame_buffers;
+    int secure, gpu_buffer, align, software, virtual_input, early_buffers;
+    int holding_deinterlace, holding_display, holding_rotate, smooth, tv;
+    void *memory;
+};
+struct new_config {
+    int scale_down, rotation, second_output, scale_x, scale_y, sd_width, sd_height, any_sd;
+    int second_scale_x, second_scale_y, rotate, thumbnail, format, second_format, no_b_frames, no_3d;
+    int maf, show_errors, input_size, frame_buffers, secure, gpu_buffer, align, software, virtual_input;
+    int early_buffers, holding_deinterlace, holding_display, holding_rotate, smooth, tv, adaptive_drop;
+    void *memory;
+    char rest[256];
+};
+struct stream_info {
+    int format, width, height, frame_rate, frame_duration, aspect, is_3d, data_size;
+    void *data;
+    int secure, secure1, frame_package, h265_references, reopen, cts;
+    char rest[64];
+};
+#define OLD_STREAM_INFO offsetof(struct stream_info, rest)
+struct old_memory {
+    int (*open)(void);
+    void (*close)(void);
+    int (*total_size)(void);
+    void *(*palloc)(int, void *, void *);
+    void (*pfree)(void *, void *, void *);
+    void (*flush_cache)(void *, int);
+    void *unused[13];
+};
+struct new_memory {
+    int (*open)(void);
+    int (*open2)(void *, void *);
+    void (*close)(void);
+    int (*total_size)(void);
+    void *(*palloc)(int, void *, void *);
+    void *(*palloc_no_cache)(int, void *, void *);
+    void (*pfree)(void *, void *, void *);
+    void (*flush_cache)(void *, int);
+};
+
+#define DECODERS 8
+#define FRAME_DECODED 1
+#define KEYFRAME_DECODED 3
+#define NO_BITSTREAM 5
+#define RESOLUTION_CHANGE 6
+static struct decoder {
+    void *handle;
+    struct stream_info info;
+    struct new_config config;
+    int waiting; /* packets it has not decoded yet */
+} decoders[DECODERS];
+static pthread_mutex_t decoders_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Loaded first and by path, each after the ones it needs: then FFmpeg finds these under the names of
+ * the bundled ones. Only the page's process plays video. */
+__attribute__((constructor)) static void load_cedar(void)
+{
+    static const char *const libraries[] = { "cdc_base", "VE", "MemAdapter", "videoengine", "sbm", "fbm", "vdecoder" };
+    char path[64];
+    if (strcmp(program_invocation_short_name, "WPEWebProcess"))
+        return;
+    for (size_t i = 0; i < sizeof(libraries) / sizeof(*libraries); i++) {
+        snprintf(path, sizeof(path), "/usr/lib/lib%s.so", libraries[i]);
+        if (!dlopen(path, RTLD_NOW | RTLD_GLOBAL))
+            fprintf(stderr, "[a523] %s\n", dlerror());
+    }
+}
+
+static struct decoder *find_decoder(void *handle)
+{
+    for (int i = 0; i < DECODERS; i++)
+        if (decoders[i].handle == handle)
+            return &decoders[i];
+    return NULL;
+}
+
+/* By library, as this file has functions of the same names */
+static void *cedar(const char *library, const char *name)
+{
+    void *handle = dlopen(library, RTLD_NOW | RTLD_NOLOAD);
+    void *function = handle ? dlsym(handle, name) : NULL;
+    if (!function)
+        fprintf(stderr, "[a523] %s: no %s\n", library, name);
+    return function;
+}
+
+/* The firmware's libraries call MemAdapterGetOpsS too, and need the real answer */
+static int called_by_ffmpeg(void *address)
+{
+    Dl_info info;
+    return dladdr(address, &info) && info.dli_fname && strstr(info.dli_fname, "libavcodec");
+}
+
+static struct new_memory *firmware_memory(void)
+{
+    struct new_memory *(*get)(void) = (struct new_memory *(*)(void))cedar("libMemAdapter.so", "MemAdapterGetOpsS");
+    return get ? get() : NULL;
+}
+
+void *MemAdapterGetOpsS(void)
+{
+    static struct old_memory old;
+    struct new_memory *memory = firmware_memory();
+    if (!memory || !called_by_ffmpeg(__builtin_return_address(0)))
+        return memory;
+    old.open = memory->open;
+    old.close = memory->close;
+    old.total_size = memory->total_size;
+    old.palloc = memory->palloc;
+    old.pfree = memory->pfree;
+    old.flush_cache = memory->flush_cache;
+    return &old;
+}
+
+/* The firmware's AddVDPlugin looks for a list of plugins; H.264 is all that is used */
+void AddVDPlugin(void)
+{
+    void (*add)(char *) = (void (*)(char *))cedar("libvideoengine.so", "AddVDPluginSingle");
+    if (add)
+        add("/usr/lib/libawh264.so");
+}
+
+int InitializeVideoDecoder(void *handle, const void *old_info, const struct old_config *old)
+{
+    int (*next)(void *, void *, void *) = (int (*)(void *, void *, void *))cedar("libvdecoder.so", "InitializeVideoDecoder");
+    struct decoder *decoder = NULL;
+    if (!next)
+        return -1;
+    pthread_mutex_lock(&decoders_lock);
+    for (int i = 0; i < DECODERS && !decoder; i++)
+        if (!decoders[i].handle || decoders[i].handle == handle)
+            decoder = &decoders[i];
+    if (decoder)
+        decoder->handle = handle;
+    pthread_mutex_unlock(&decoders_lock);
+    if (!decoder)
+        return -1;
+    decoder->waiting = 0;
+    memset(&decoder->info, 0, sizeof(decoder->info));
+    memcpy(&decoder->info, old_info, OLD_STREAM_INFO);
+    decoder->config = (struct new_config) {
+        .format = old->format,
+        .no_3d = 1,
+        .input_size = old->input_size ? old->input_size : 4 * 1024 * 1024,
+        .align = old->align,
+        .holding_deinterlace = old->holding_deinterlace,
+        .holding_display = old->holding_display,
+        .holding_rotate = old->holding_rotate,
+        .smooth = old->smooth,
+        .memory = firmware_memory(),
+    };
+    return next(handle, &decoder->info, &decoder->config);
+}
+
+void DestroyVideoDecoder(void *handle)
+{
+    void (*next)(void *) = (void (*)(void *))cedar("libvdecoder.so", "DestroyVideoDecoder");
+    if (next)
+        next(handle);
+    pthread_mutex_lock(&decoders_lock);
+    for (int i = 0; i < DECODERS; i++)
+        if (decoders[i].handle == handle)
+            decoders[i].handle = NULL;
+    pthread_mutex_unlock(&decoders_lock);
+}
+
+struct stream_data {
+    char *data;
+    int length;
+    int64_t pts, pcr;
+    int first, last, id, stream, valid;
+    unsigned has_video_info;
+    void *video_info;
+};
+
+/* The firmware's version skips data that isn't marked as valid */
+int SubmitVideoStreamData(void *handle, struct stream_data *data, int stream)
+{
+    static int (*next)(void *, struct stream_data *, int);
+    if (!next)
+        next = (int (*)(void *, struct stream_data *, int))cedar("libvdecoder.so", "SubmitVideoStreamData");
+    data->valid = 1;
+    int result = next ? next(handle, data, stream) : -1;
+    struct decoder *decoder = find_decoder(handle);
+    if (!result && decoder)
+        decoder->waiting++;
+    return result;
+}
+
+void ResetVideoDecoder(void *handle)
+{
+    void (*next)(void *) = (void (*)(void *))cedar("libvdecoder.so", "ResetVideoDecoder");
+    struct decoder *decoder = find_decoder(handle);
+    if (next)
+        next(handle);
+    if (decoder)
+        decoder->waiting = 0;
+}
+
+/*
+ * The firmware's version looks through new data in a thread of its own and has nothing to decode until
+ * that is done. h264_cedar would go on with the next packet, and lose count of them: wait here.
+ * It also waits to be reopened when the size changes. h264_cedar keeps no pictures, so that can be now.
+ */
+int DecodeVideoStream(void *handle, int end, int key_only, int drop_b, int64_t time)
+{
+    static int (*next)(void *, int, int, int, int64_t);
+    struct decoder *decoder = find_decoder(handle);
+    if (!next)
+        next = (int (*)(void *, int, int, int, int64_t))cedar("libvdecoder.so", "DecodeVideoStream");
+    if (!next || !decoder)
+        return -1;
+    int result = next(handle, end, key_only, drop_b, time);
+    for (int tries = 0; result == NO_BITSTREAM && decoder->waiting && tries < 60; tries++) {
+        usleep(500);
+        result = next(handle, end, key_only, drop_b, time);
+    }
+    if (result == NO_BITSTREAM)
+        decoder->waiting = 0; /* skipped */
+    else if ((result == FRAME_DECODED || result == KEYFRAME_DECODED) && decoder->waiting)
+        decoder->waiting--;
+    else if (result == RESOLUTION_CHANGE) {
+        int (*reopen)(void *, void *, void *) = (int (*)(void *, void *, void *))cedar("libvdecoder.so", "ReopenVideoEngine");
+        if (!reopen || reopen(handle, &decoder->config, &decoder->info))
+            return -1;
+    }
+    return result;
 }

@@ -703,7 +703,8 @@ demuxers for MP4/WebM/Ogg/MP3/WAV, parsers, gst-libav decoders, Opus/Vorbis, GL 
   half the CPU), which the Downloads page offers for every saved video.
 - **Hardware H.264** (`HW_VIDEO_DECODE=1`): `ffmpeg-cedar/cedardec.c`, mpv-tsp's `h264_cedar` decoder
   ported to FFmpeg 5.1, appears in GStreamer as `avdec_h264_cedar`, ranked above `avdec_h264`
-  (`launch.sh`). It runs libcedarc (bundled from `runtime/mpv/lib`, `libawh264.so` included) and copies
+  (`launch.sh`). It runs libcedarc (bundled from `runtime/mpv/lib`, `libawh264.so` included; on the
+  Smart Pro S the firmware's own, newer one through `compat/a523.c`) and copies
   each NV21 picture into an ordinary frame. Without the `AV_CODEC_CAP_HARDWARE` flag, which makes
   gst-libav skip a decoder, and with `AV_CODEC_CAP_DR1`: gst-libav then hands out its own buffers, so
   a picture is copied once (as in mpv), not into a frame and again into a buffer (91% of 1080p60
