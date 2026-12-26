@@ -8,6 +8,8 @@
  *   current uAPI, which patch 0008 falls back to) becomes one from the system heap.
  * - The firmware has no list of trusted certificates, so every https page failed. Where the system
  *   has none, GnuTLS gets the browser's own list (WPE_TSP_CA_CERTIFICATES). Checks stay on.
+ * - The firmware's SDL shows a page's DMA-buf with red and blue swapped (the buffer and the driver
+ *   are right, measured on both sides). The browser's import names the opposite order to undo it.
  *
  * Build: aarch64-linux-gnu-gcc-12 -O2 -Wall -Wextra -shared -fPIC -o liba523.so a523.c -ldl
  */
@@ -150,4 +152,41 @@ int gnutls_x509_trust_list_add_system_trust(void *list, unsigned flags, unsigned
     if (count <= 0)
         fprintf(stderr, "[a523] no trusted certificates (%d)\n", count);
     return count;
+}
+
+#define EGL_LINUX_DMA_BUF_EXT 0x3270
+#define EGL_LINUX_DRM_FOURCC_EXT 0x3271
+#define EGL_NONE 0x3038
+#define FOURCC_AR24 0x34325241
+#define FOURCC_AB24 0x34324241
+
+typedef void *(*CreateImage)(void *display, void *context, unsigned target, void *buffer, const int *attributes);
+static CreateImage next_create_image;
+
+static void *create_image(void *display, void *context, unsigned target, void *buffer, const int *attributes)
+{
+    int swapped[64];
+    size_t i = 0;
+    if (target != EGL_LINUX_DMA_BUF_EXT || !attributes)
+        return next_create_image(display, context, target, buffer, attributes);
+    for (; attributes[i] != EGL_NONE; i += 2) {
+        if (i + 2 >= sizeof(swapped) / sizeof(*swapped))
+            return next_create_image(display, context, target, buffer, attributes);
+        swapped[i] = attributes[i];
+        swapped[i + 1] = attributes[i] == EGL_LINUX_DRM_FOURCC_EXT && attributes[i + 1] == FOURCC_AR24
+            ? FOURCC_AB24 : attributes[i + 1];
+    }
+    swapped[i] = EGL_NONE;
+    return next_create_image(display, context, target, buffer, swapped);
+}
+
+/* Only the browser's own process uses SDL: WebKit's processes import and render as before */
+void *SDL_GL_GetProcAddress(const char *name)
+{
+    void *(*next)(const char *) = (void *(*)(const char *))dlsym(RTLD_NEXT, "SDL_GL_GetProcAddress");
+    void *function = next ? next(name) : NULL;
+    if (!function || strcmp(name, "eglCreateImageKHR"))
+        return function;
+    next_create_image = (CreateImage)function;
+    return (void *)create_image;
 }
