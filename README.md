@@ -151,7 +151,9 @@ physical keyboard closes the on-screen one.
 
 **TV pages**: started with `WPE_TSP_CONTROLS=gamepad` in the environment, the browser has no pointer, for
 pages made for a TV remote such as `https://www.youtube.com/tv`. The d-pad and the left stick are arrow keys,
-A (or START) is Enter, B is Escape, and SELECT still opens the menu.
+A (or START) is Enter, B is Escape, and SELECT still opens the menu. `youtube-tv/` is such an app for the
+Smart Pro S: copy it to `Apps/YouTubeTV` with `app/icon.png`. It has page layers drawn by the CPU
+(`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`), because layers drawn by that device's GPU showed bright patches.
 
 **Portrait mode** (SELECT → Portrait mode): hold the device turned clockwise, right stick at the bottom.
 The d-pad and sticks turn with it, so up is still up for you.
