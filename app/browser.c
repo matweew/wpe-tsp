@@ -2905,6 +2905,9 @@ int main(int argc, char **argv)
         /* WEBGL: WebGL via ANGLE on the PowerVR GPU, on unless WEBGL=0. Measured: no memory or
          * load-time cost on pages without 3D content. */
         "enable-webgl", g_strcmp0(g_getenv("WPE_TSP_WEBGL"), "0") != 0,
+        /* The Skia compositor (Smart Pro S, see launch.sh) scales a 2D canvas drawn on the GPU with soft
+         * edges, also with "image-rendering: pixelated": there the CPU draws it. */
+        "enable-2d-canvas-acceleration", g_strcmp0(g_getenv("WEBKIT_USE_SKIA_FOR_COMPOSITION"), "0") == 0,
         NULL);
     /* USER_AGENT: "mobile" (default), "desktop" (WebKit's own) or a full UA string */
     const char *ua_env = g_getenv("WPE_TSP_USER_AGENT");

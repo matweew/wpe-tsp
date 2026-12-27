@@ -152,8 +152,7 @@ physical keyboard closes the on-screen one.
 **TV pages**: started with `WPE_TSP_CONTROLS=gamepad` in the environment, the browser has no pointer, for
 pages made for a TV remote such as `https://www.youtube.com/tv`. The d-pad and the left stick are arrow keys,
 A (or START) is Enter, B is Escape, and SELECT still opens the menu. `youtube-tv/` is such an app for the
-Smart Pro S: copy it to `Apps/YouTubeTV` with `app/icon.png`. It has page layers drawn by the CPU
-(`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`), because layers drawn by that device's GPU showed bright patches.
+Smart Pro S: copy it to `Apps/YouTubeTV` with `app/icon.png`.
 
 **Portrait mode** (SELECT → Portrait mode): hold the device turned clockwise, right stick at the bottom.
 The d-pad and sticks turn with it, so up is still up for you.
@@ -735,6 +734,12 @@ demuxers for MP4/WebM/Ogg/MP3/WAV, parsers, gst-libav decoders, Opus/Vorbis, GL 
 - **TextureMapper compositor** (`WEBKIT_USE_SKIA_FOR_COMPOSITION=0` in `launch.sh`; tiles are still
   painted by Skia): Skia composited a 720p video frame in ~10 ms of GPU time, TextureMapper in ~4 ms.
   720p60 went from ~44 to ~58 frames/s composited; page scrolling is 59 fps with either.
+  The Smart Pro S uses the Skia compositor instead: with TextureMapper several threads paint tiles, each
+  with its own GL context, and the Mali driver doesn't keep them in step
+  ([seen on a Pixel 7 too](https://blogs.igalia.com/alex/2026/10/01/wpe-android-skia-deferred-display-lists-ddl/)).
+  In another WPE shell with this engine, 99 of 200 frames of a page had black patches, and 0 of 199 with
+  Skia. A 2D canvas is drawn by the CPU there, because Skia scales one from the GPU with soft edges. Known
+  problem: BT.709 video is taken as full range, so its colors are slightly flat (a gray of 127 becomes 118).
 - **Audio:** `alsasink` with the device's own libasound (not bundled), so its `asound.conf` (dmix,
   software volume) applies.
 - **Registry:** only the bundled plugins (`GST_PLUGIN_SYSTEM_PATH`), scanned in-process

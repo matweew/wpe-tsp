@@ -124,7 +124,12 @@ export WEBKIT_SKIA_MSAA_SAMPLE_COUNT=${WEBKIT_SKIA_MSAA_SAMPLE_COUNT:-0}
 # Layers composited by TextureMapper instead of Skia (tiles are still painted by Skia): Skia
 # draws a 720p video frame in ~10 ms of GPU time (TextureMapper: ~4 ms), which held 720p60 at
 # ~44 fps; with TextureMapper it shows ~58. Page scrolling is the same (59 fps either way).
-export WEBKIT_USE_SKIA_FOR_COMPOSITION=${WEBKIT_USE_SKIA_FOR_COMPOSITION:-0}
+# Not on the Smart Pro S (no /dev/ion): with TextureMapper several threads paint tiles, each with its
+# own GL context, and the Mali driver doesn't keep them in step, which leaves wrong patches on the
+# page. With Skia only one thread uses the GPU.
+skia_composition=0
+[ -e /dev/ion ] || skia_composition=1
+export WEBKIT_USE_SKIA_FOR_COMPOSITION=${WEBKIT_USE_SKIA_FOR_COMPOSITION:-$skia_composition}
 # One web process at a time: no per-site process swapping and no cache of suspended
 # processes (each costs 100-200 MB; several at once exhaust the 1 GB RAM).
 export WEBKIT_DISABLE_PSON=1
