@@ -51,6 +51,7 @@ load_settings() {
     # H.264 on the Allwinner Cedar hardware decoder (FFmpeg's h264_cedar, which falls back to
     # software by itself when the hardware can't be used): ranked above the software avdec_h264.
     # HW_VIDEO_DECODE=0 hides it.
+    # On the Smart Pro S (A523) it uses the firmware's own libcedarc, see compat/a523.c.
     if [ "${WPE_TSP_HW_VIDEO_DECODE:-1}" = 0 ]; then
         cedar_rank=avdec_h264_cedar:NONE
     else
@@ -67,7 +68,7 @@ if [ -z "${WPE_TSP_DEVICE:-}" ]; then
     case "$(strings /usr/trimui/bin/MainUI 2>/dev/null | grep -m 1 '^Trimui')" in
         "Trimui Brick Pro") export WPE_TSP_DEVICE=brickpro ;;
         "Trimui Brick") export WPE_TSP_DEVICE=brick ;;
-        "Trimui Smart Pro") export WPE_TSP_DEVICE=smartpro ;;
+        "Trimui Smart Pro"|"Trimui Smart Pro S") export WPE_TSP_DEVICE=smartpro ;;
     esac
 fi
 
@@ -123,7 +124,12 @@ export WEBKIT_SKIA_MSAA_SAMPLE_COUNT=${WEBKIT_SKIA_MSAA_SAMPLE_COUNT:-0}
 # Layers composited by TextureMapper instead of Skia (tiles are still painted by Skia): Skia
 # draws a 720p video frame in ~10 ms of GPU time (TextureMapper: ~4 ms), which held 720p60 at
 # ~44 fps; with TextureMapper it shows ~58. Page scrolling is the same (59 fps either way).
-export WEBKIT_USE_SKIA_FOR_COMPOSITION=${WEBKIT_USE_SKIA_FOR_COMPOSITION:-0}
+# Not on the Smart Pro S (no /dev/ion): with TextureMapper several threads paint tiles, each with its
+# own GL context, and the Mali driver doesn't keep them in step, which leaves wrong patches on the
+# page. With Skia only one thread uses the GPU.
+skia_composition=0
+[ -e /dev/ion ] || skia_composition=1
+export WEBKIT_USE_SKIA_FOR_COMPOSITION=${WEBKIT_USE_SKIA_FOR_COMPOSITION:-$skia_composition}
 # One web process at a time: no per-site process swapping and no cache of suspended
 # processes (each costs 100-200 MB; several at once exhaust the 1 GB RAM).
 export WEBKIT_DISABLE_PSON=1
@@ -139,15 +145,22 @@ if [ "${WPE_TSP_ZERO_COPY:-1}" = 1 ]; then
     export WEBKIT_DMABUF_ION=0x1
 fi
 
+# Smart Pro S: its GPU driver and kernel differ, see compat/a523.c.
+preload=
+[ -e /dev/ion ] || preload="$progdir/lib/liba523.so"
+export WPE_TSP_CA_CERTIFICATES="$progdir/share/ca-certificates.crt"
+
 # Keep the device awake while browsing. (CPU speed is left to TrimUI's FN switch:
 # standard 1.0-2.0 GHz or performance at 2.0 GHz.)
 echo wpe-browser > /sys/power/wake_lock 2>/dev/null
+# Asked to end together with the browser: wait for it and release the wake lock below.
+trap : TERM INT HUP
 
 : > "$progdir/wpe-tsp.log"
 # Exit code 75: the Settings page restarts the browser to apply settings read at start. It reopens
 # the page the settings were opened from.
 while :; do
-    ./bin/wpe-tsp "$@" >> "$progdir/wpe-tsp.log" 2>&1
+    LD_PRELOAD="$preload" ./bin/wpe-tsp "$@" >> "$progdir/wpe-tsp.log" 2>&1
     [ $? = 75 ] || break
     uri=$(cat /tmp/wpe-tsp-restart-uri 2>/dev/null)
     rm -f /tmp/wpe-tsp-restart-uri

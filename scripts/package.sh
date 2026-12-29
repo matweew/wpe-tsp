@@ -27,6 +27,10 @@ aarch64-linux-gnu-gcc-12 -O2 -Wall -Wextra -mcpu=cortex-a53 \
     -L/work/sysroot-device/lib -lSDL2 -lSDL2_ttf -lxkbcommon -lm -ldl \
     -Wl,--allow-shlib-undefined
 
+# --- Smart Pro S: what its GPU driver and kernel do differently (preloaded by launch.sh)
+aarch64-linux-gnu-gcc-12 -O2 -Wall -Wextra -shared -fPIC -o "$OUT/lib/liba523.so" /work/compat/a523.c -ldl
+cp /work/runtime/mpv/ca-certificates.crt "$OUT/share/"
+
 # --- WebKit runtime: libs (as real files named by SONAME; exFAT has no symlinks)
 for lib in "$STAGE"/lib/*.so.*; do
     soname=$(aarch64-linux-gnu-readelf -d "$lib" | awk '/SONAME/{gsub(/[\[\]]/,"",$5); print $5}')

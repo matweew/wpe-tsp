@@ -1,0 +1,6 @@
+{
+    "label": "YouTube TV",
+    "icon": "icon.png",
+    "launch": "launch.sh",
+    "description": "YouTube TV in WPE Browser"
+}

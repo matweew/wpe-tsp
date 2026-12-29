@@ -65,6 +65,9 @@ right away, ads are blocked from then on. Your
 settings live in `Apps/WPE/settings.conf`. Browsing data (cookies,
 cache, history) is kept on the device's internal storage in `/mnt/UDISK/wpe-browser`.
 
+**Without an SD card:** run `scripts/relocate.py WPE` on the unpacked folder on a PC, set `DOWNLOAD_DIR` to
+a folder in `/mnt/UDISK`, and copy the browser to `/mnt/UDISK/Apps/WPE`.
+
 To **update**, unpack a newer release over the old folder: your `settings.conf` keeps its values (a
 release only contains `settings.default.conf`; settings that are new in an update are added to your file
 with their defaults on the next start). To
@@ -145,6 +148,11 @@ not shared with other apps and empty after a restart.
 
 The mouse moves the pointer, clicks with all three buttons and scrolls with the wheel. Typing on a
 physical keyboard closes the on-screen one.
+
+**TV pages**: started with `WPE_TSP_CONTROLS=gamepad` in the environment, the browser has no pointer, for
+pages made for a TV remote such as `https://www.youtube.com/tv`. The d-pad and the left stick are arrow keys,
+A (or START) is Enter, B is Escape, and SELECT still opens the menu. `youtube-tv/` is such an app for the
+Smart Pro S: copy it to `Apps/YouTubeTV` with `app/icon.png`.
 
 **Portrait mode** (SELECT → Portrait mode): hold the device turned clockwise, right stick at the bottom.
 The d-pad and sticks turn with it, so up is still up for you.
@@ -694,7 +702,8 @@ demuxers for MP4/WebM/Ogg/MP3/WAV, parsers, gst-libav decoders, Opus/Vorbis, GL 
   half the CPU), which the Downloads page offers for every saved video.
 - **Hardware H.264** (`HW_VIDEO_DECODE=1`): `ffmpeg-cedar/cedardec.c`, mpv-tsp's `h264_cedar` decoder
   ported to FFmpeg 5.1, appears in GStreamer as `avdec_h264_cedar`, ranked above `avdec_h264`
-  (`launch.sh`). It runs libcedarc (bundled from `runtime/mpv/lib`, `libawh264.so` included) and copies
+  (`launch.sh`). It runs libcedarc (bundled from `runtime/mpv/lib`, `libawh264.so` included; on the
+  Smart Pro S the firmware's own, newer one through `compat/a523.c`) and copies
   each NV21 picture into an ordinary frame. Without the `AV_CODEC_CAP_HARDWARE` flag, which makes
   gst-libav skip a decoder, and with `AV_CODEC_CAP_DR1`: gst-libav then hands out its own buffers, so
   a picture is copied once (as in mpv), not into a frame and again into a buffer (91% of 1080p60
@@ -725,6 +734,12 @@ demuxers for MP4/WebM/Ogg/MP3/WAV, parsers, gst-libav decoders, Opus/Vorbis, GL 
 - **TextureMapper compositor** (`WEBKIT_USE_SKIA_FOR_COMPOSITION=0` in `launch.sh`; tiles are still
   painted by Skia): Skia composited a 720p video frame in ~10 ms of GPU time, TextureMapper in ~4 ms.
   720p60 went from ~44 to ~58 frames/s composited; page scrolling is 59 fps with either.
+  The Smart Pro S uses the Skia compositor instead: with TextureMapper several threads paint tiles, each
+  with its own GL context, and the Mali driver doesn't keep them in step
+  ([seen on a Pixel 7 too](https://blogs.igalia.com/alex/2026/10/01/wpe-android-skia-deferred-display-lists-ddl/)).
+  In another WPE shell with this engine, 99 of 200 frames of a page had black patches, and 0 of 199 with
+  Skia. A 2D canvas is drawn by the CPU there, because Skia scales one from the GPU with soft edges. Known
+  problem: BT.709 video is taken as full range, so its colors are slightly flat (a gray of 127 becomes 118).
 - **Audio:** `alsasink` with the device's own libasound (not bundled), so its `asound.conf` (dmix,
   software volume) applies.
 - **Registry:** only the bundled plugins (`GST_PLUGIN_SYSTEM_PATH`), scanned in-process
